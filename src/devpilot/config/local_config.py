@@ -1,0 +1,215 @@
+import base64
+import ctypes
+import json
+import os
+from ctypes import wintypes
+from dataclasses import dataclass
+from getpass import getpass
+from pathlib import Path
+
+SUPPORTED_PROVIDERS = {
+    "gemini": "gemini-2.5-flash",
+    "openai": "gpt-4.1-mini",
+    "openrouter": "openai/gpt-4.1-mini",
+}
+
+
+@dataclass(frozen=True)
+class DevPilotConfig:
+    provider: str = "gemini"
+    model: str = "gemini-2.5-flash"
+    splash_enabled: bool = True
+    first_run_complete: bool = False
+
+
+class LocalConfigStore:
+    """User-level DevPilot configuration under ~/.devpilot."""
+
+    def __init__(self, root: Path | None = None) -> None:
+        self.root = root or Path.home() / ".devpilot"
+        self.config_path = self.root / "config.json"
+        self.credentials_path = self.root / "credentials.enc"
+        self.logs_path = self.root / "logs"
+        self.workspace_path = self.root / "workspace"
+        self.history_path = self.root / "history"
+        self.database_path = self.root / "database"
+        self.cache_path = self.root / "cache"
+        self.indexes_path = self.root / "indexes"
+
+    def ensure(self) -> None:
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.logs_path.mkdir(parents=True, exist_ok=True)
+        self.workspace_path.mkdir(parents=True, exist_ok=True)
+        self.history_path.mkdir(parents=True, exist_ok=True)
+        self.database_path.mkdir(parents=True, exist_ok=True)
+        self.cache_path.mkdir(parents=True, exist_ok=True)
+        self.indexes_path.mkdir(parents=True, exist_ok=True)
+
+    def read_config(self) -> DevPilotConfig:
+        if not self.config_path.exists():
+            return DevPilotConfig()
+        try:
+            data = json.loads(self.config_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return DevPilotConfig()
+        provider = str(data.get("provider") or "gemini")
+        model = str(data.get("model") or SUPPORTED_PROVIDERS.get(provider, "gemini-2.5-flash"))
+        return DevPilotConfig(
+            provider=provider,
+            model=model,
+            splash_enabled=bool(data.get("splash_enabled", True)),
+            first_run_complete=bool(data.get("first_run_complete", False)),
+        )
+
+    def write_config(self, config: DevPilotConfig) -> None:
+        self.ensure()
+        temp_path = self.config_path.with_suffix(".json.tmp")
+        temp_path.write_text(
+            json.dumps(
+                {
+                    "provider": config.provider,
+                    "model": config.model,
+                    "splash_enabled": config.splash_enabled,
+                    "first_run_complete": config.first_run_complete,
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        temp_path.replace(self.config_path)
+
+    def set_provider(self, provider: str) -> DevPilotConfig:
+        provider = provider.lower()
+        if provider not in SUPPORTED_PROVIDERS:
+            raise ValueError(f"Unsupported provider: {provider}")
+        current = self.read_config()
+        config = DevPilotConfig(
+            provider=provider,
+            model=SUPPORTED_PROVIDERS[provider],
+            splash_enabled=current.splash_enabled,
+            first_run_complete=current.first_run_complete,
+        )
+        self.write_config(config)
+        return config
+
+    def set_model(self, model: str) -> DevPilotConfig:
+        current = self.read_config()
+        config = DevPilotConfig(
+            provider=current.provider,
+            model=model,
+            splash_enabled=current.splash_enabled,
+            first_run_complete=current.first_run_complete,
+        )
+        self.write_config(config)
+        return config
+
+    def set_splash(self, enabled: bool) -> DevPilotConfig:
+        current = self.read_config()
+        config = DevPilotConfig(
+            provider=current.provider,
+            model=current.model,
+            splash_enabled=enabled,
+            first_run_complete=current.first_run_complete,
+        )
+        self.write_config(config)
+        return config
+
+    def mark_first_run_complete(self) -> DevPilotConfig:
+        current = self.read_config()
+        config = DevPilotConfig(
+            provider=current.provider,
+            model=current.model,
+            splash_enabled=current.splash_enabled,
+            first_run_complete=True,
+        )
+        self.write_config(config)
+        return config
+
+    def save_api_key(self, api_key: str) -> None:
+        self.ensure()
+        self.credentials_path.write_bytes(_protect(api_key.encode("utf-8")))
+
+    def read_api_key(self) -> str | None:
+        if not self.credentials_path.exists():
+            return None
+        return _unprotect(self.credentials_path.read_bytes()).decode("utf-8")
+
+    def clear_api_key(self) -> None:
+        self.credentials_path.unlink(missing_ok=True)
+
+    def clear(self) -> None:
+        self.config_path.unlink(missing_ok=True)
+        self.credentials_path.unlink(missing_ok=True)
+
+
+def prompt_for_api_key() -> str:
+    key = getpass("Enter API key: ").strip()
+    if not key:
+        raise ValueError("API key cannot be empty.")
+    return key
+
+
+def _protect(data: bytes) -> bytes:
+    if os.name == "nt":
+        return b"dpapi:" + _dpapi_protect(data)
+    return b"plain:" + base64.b64encode(data)
+
+
+def _unprotect(data: bytes) -> bytes:
+    if data.startswith(b"dpapi:"):
+        return _dpapi_unprotect(data.removeprefix(b"dpapi:"))
+    if data.startswith(b"plain:"):
+        return base64.b64decode(data.removeprefix(b"plain:"))
+    return data
+
+
+class _DataBlob(ctypes.Structure):
+    _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+
+def _dpapi_protect(data: bytes) -> bytes:
+    crypt32 = ctypes.windll.crypt32
+    kernel32 = ctypes.windll.kernel32
+    in_blob, _buffer = _blob_from_bytes(data)
+    out_blob = _DataBlob()
+    if not crypt32.CryptProtectData(
+        ctypes.byref(in_blob),
+        None,
+        None,
+        None,
+        None,
+        0,
+        ctypes.byref(out_blob),
+    ):
+        raise OSError("Windows DPAPI encryption failed.")
+    try:
+        return ctypes.string_at(out_blob.pbData, out_blob.cbData)
+    finally:
+        kernel32.LocalFree(out_blob.pbData)
+
+
+def _dpapi_unprotect(data: bytes) -> bytes:
+    crypt32 = ctypes.windll.crypt32
+    kernel32 = ctypes.windll.kernel32
+    in_blob, _buffer = _blob_from_bytes(data)
+    out_blob = _DataBlob()
+    if not crypt32.CryptUnprotectData(
+        ctypes.byref(in_blob),
+        None,
+        None,
+        None,
+        None,
+        0,
+        ctypes.byref(out_blob),
+    ):
+        raise OSError("Windows DPAPI decryption failed.")
+    try:
+        return ctypes.string_at(out_blob.pbData, out_blob.cbData)
+    finally:
+        kernel32.LocalFree(out_blob.pbData)
+
+
+def _blob_from_bytes(data: bytes) -> tuple[_DataBlob, ctypes.Array[ctypes.c_char]]:
+    buffer = ctypes.create_string_buffer(data, len(data))
+    return _DataBlob(len(data), ctypes.cast(buffer, ctypes.POINTER(ctypes.c_char))), buffer

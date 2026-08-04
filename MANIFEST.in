@@ -1,0 +1,14 @@
+include README.md
+include LICENSE
+include CHANGELOG.md
+include CONTRIBUTING.md
+include SECURITY.md
+include CODE_OF_CONDUCT.md
+include ROADMAP.md
+include .env.example
+include .editorconfig
+include .pre-commit-config.yaml
+recursive-include docs *.md *.mmd
+recursive-include .github *.yml
+recursive-include alembic *.py *.mako
+include alembic.ini

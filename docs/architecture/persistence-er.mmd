@@ -1,0 +1,140 @@
+erDiagram
+    repositories {
+        string id PK
+        string url UK
+        string host
+        string owner
+        string name
+        string local_path
+        string last_commit_sha
+        json repository_metadata
+    }
+    setup_runs {
+        string id PK
+        string repository_id FK
+        string workflow_execution_id FK
+        string repository_url
+        string status
+        json project_info
+        json environment
+    }
+    workflow_executions {
+        string id PK
+        string repository_id FK
+        string workflow_name
+        string status
+        json request_payload
+        json result_payload
+    }
+    workflow_step_executions {
+        string id PK
+        string workflow_execution_id FK
+        int step_order
+        string name
+        string status
+    }
+    agent_executions {
+        string id PK
+        string workflow_execution_id FK
+        string agent_name
+        string status
+    }
+    command_history {
+        string id PK
+        string repository_id FK
+        string workflow_execution_id FK
+        string executable
+        json args
+        bool succeeded
+    }
+    log_entries {
+        string id PK
+        string workflow_execution_id FK
+        string setup_run_id FK
+        string stream
+        int sequence
+        text content
+    }
+    error_history {
+        string id PK
+        string repository_id FK
+        string workflow_execution_id FK
+        string source
+        string severity
+        text message
+    }
+    ai_conversations {
+        string id PK
+        string repository_id FK
+        string conversation_type
+        text summary
+    }
+    ai_conversation_messages {
+        string id PK
+        string conversation_id FK
+        string role
+        text content
+    }
+    ai_interactions {
+        string id PK
+        string repository_id FK
+        string agent_execution_id FK
+        string interaction_type
+        string provider
+        string model
+    }
+    ai_decisions {
+        string id PK
+        string repository_id FK
+        string agent_execution_id FK
+        string decision_type
+        text decision
+    }
+    previous_fixes {
+        string id PK
+        string repository_id FK
+        string error_history_id FK
+        string title
+        text solution
+        bool verified
+    }
+    learned_setup_patterns {
+        string id PK
+        string repository_id FK
+        string pattern_type
+        string trigger_fingerprint UK
+        float confidence_score
+    }
+    user_preferences {
+        string id PK
+        string user_id
+        string key
+        json value
+    }
+    embedding_indexes {
+        string id PK
+        string repository_id FK
+        string collection_name UK
+        string embedding_model
+    }
+    embedding_chunk_metadata {
+        string id PK
+        string embedding_index_id FK
+        string chunk_id
+        string path
+        string content_hash
+    }
+
+    repositories ||--o{ setup_runs : has
+    repositories ||--o{ workflow_executions : has
+    workflow_executions ||--o{ workflow_step_executions : contains
+    workflow_executions ||--o{ agent_executions : runs
+    workflow_executions ||--o{ command_history : records
+    workflow_executions ||--o{ log_entries : emits
+    workflow_executions ||--o{ error_history : records
+    setup_runs ||--o{ log_entries : captures
+    agent_executions ||--o{ ai_interactions : produces
+    agent_executions ||--o{ ai_decisions : makes
+    ai_conversations ||--o{ ai_conversation_messages : contains
+    error_history ||--o{ previous_fixes : informs
+    embedding_indexes ||--o{ embedding_chunk_metadata : tracks

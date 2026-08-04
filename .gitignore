@@ -1,0 +1,43 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+/.venv/
+backend/.venv/
+venv/
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# Build artifacts
+dist/
+build/
+coverage/
+.coverage
+node_modules/
+.next/
+*.tsbuildinfo
+*.db
+*.sqlite
+*.sqlite3
+
+# Runtime artifacts
+runtime/workspaces/*
+runtime/logs/*
+runtime/cache/*
+runtime/indexes/*
+!runtime/workspaces/.gitkeep
+!runtime/logs/.gitkeep
+!runtime/cache/.gitkeep
+!runtime/indexes/.gitkeep
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
