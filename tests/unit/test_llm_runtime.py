@@ -1,7 +1,7 @@
 import pytest
 from pydantic import BaseModel
 
-from devpilot.ai.runtime import LLMRuntime
+from devpilot.ai.runtime import LLMRuntime, PydanticAIProvider
 
 
 class Output(BaseModel):
@@ -51,3 +51,20 @@ async def test_llm_runtime_uses_provider_interface() -> None:
     assert response.metadata.model == "fake:fake-model"
     assert response.metadata.fallback_used is False
     assert response.metadata.usage.total_tokens == 5
+
+
+def test_pydantic_ai_provider_creates_supported_provider_models() -> None:
+    cases = [
+        ("gemini", "gemini-2.5-flash", "GoogleModel"),
+        ("openai", "gpt-4.1-mini", "OpenAIChatModel"),
+        ("openrouter", "openai/gpt-4.1-mini", "OpenAIChatModel"),
+    ]
+
+    for provider, model, expected_type in cases:
+        created = PydanticAIProvider(
+            name=provider,
+            model_name=model,
+            api_key="test-key",
+        )._model()
+
+        assert type(created).__name__ == expected_type

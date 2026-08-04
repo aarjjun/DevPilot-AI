@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.5 - 2026-08-04
+
+- Fixed OpenAI and OpenRouter provider calls for the installed PydanticAI API by using `OpenAIChatModel`.
+- Added `devpilot auth test` to verify the active provider, model, and API key with a real structured model call.
+- Added regression coverage that instantiates Gemini, OpenAI, and OpenRouter provider adapters.
+
 ## 0.1.4 - 2026-08-04
 
 - Fixed repository chat routing so `.env` questions inspect environment files and source references instead of returning a generic stack summary.

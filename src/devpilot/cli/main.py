@@ -11,6 +11,7 @@ from typing import Annotated
 from uuid import uuid4
 
 import typer
+from pydantic import BaseModel
 from rich import box
 from rich.console import Console
 from rich.markdown import Markdown
@@ -24,6 +25,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from devpilot.agents.repository_agent import RepositoryAgent
 from devpilot.agents.setup_agents import CloneAgent, RepositoryAnalysisAgent, required_executables
+from devpilot.ai.runtime import LLMRuntime
 from devpilot.config.local_config import RECOMMENDED_MODELS, SUPPORTED_PROVIDERS, LocalConfigStore
 from devpilot.config.settings import Settings, get_settings
 from devpilot.db import Base
@@ -79,6 +81,10 @@ auth_app = typer.Typer(help="Manage LLM provider authentication.", rich_markup_m
 config_app = typer.Typer(help="Manage local DevPilot configuration.", rich_markup_mode="rich")
 app.add_typer(auth_app, name="auth", help="Authenticate and switch AI providers.")
 app.add_typer(config_app, name="config", help="Configure local CLI preferences.")
+
+
+class AuthProbeOutput(BaseModel):
+    message: str
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -212,6 +218,7 @@ def render_help() -> None:
     auth.add("auth login            Select provider and save API key")
     auth.add("auth status           Show active provider")
     auth.add("auth switch           Switch provider")
+    auth.add("auth test             Verify provider, model, and API key")
     config = tree.add("[yellow]Configuration[/yellow]")
     config.add("config                Show local config")
     config.add("config splash off     Disable first-run splash")
@@ -436,6 +443,11 @@ def auth_providers() -> None:
     _run(cmd_auth_providers(_args(), get_settings()))
 
 
+@auth_app.command("test", help="Make a small provider call to verify auth works.")
+def auth_test() -> None:
+    _run(cmd_auth_test(_args(), get_settings()))
+
+
 @config_app.callback(invoke_without_command=True)
 def config_callback(ctx: typer.Context) -> None:
     if ctx.invoked_subcommand is None:
@@ -472,6 +484,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     auth_subcommands.add_parser("providers", help="List supported providers.").set_defaults(
         func=cmd_auth_providers
+    )
+    auth_subcommands.add_parser("test", help="Verify provider, model, and API key.").set_defaults(
+        func=cmd_auth_test
     )
 
     setup = subcommands.add_parser("setup", help="Clone, analyze, install, run, and report.")
@@ -890,8 +905,74 @@ def cmd_auth_providers(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
+def cmd_auth_test(args: argparse.Namespace, settings: Settings) -> int:
+    get_settings.cache_clear()
+    active_settings = get_settings()
+    print_header("DevPilot auth test")
+    if not active_settings.llm_api_key:
+        console.print(
+            Panel(
+                "No API key is configured for the active provider. Run `devpilot auth login`.",
+                title="Auth test failed",
+                border_style="red",
+                box=UI_BOX,
+            )
+        )
+        return 1
+
+    with console.status("[cyan]Calling active AI provider...[/cyan]", spinner="dots"):
+        runtime = LLMRuntime(
+            settings=active_settings,
+            retries=0,
+            total_tokens_limit=1_000,
+        )
+        response = asyncio.run(
+            runtime.run_structured(
+                agent_name="AuthProbeAgent",
+                output_type=AuthProbeOutput,
+                instructions=(
+                    "Return a short structured confirmation message. "
+                    "Do not include secrets or credentials."
+                ),
+                prompt="Reply with exactly: DevPilot provider test passed.",
+                fallback_factory=lambda exc: AuthProbeOutput(message=str(exc)),
+            )
+        )
+
+    if response.metadata.fallback_used:
+        console.print(
+            Panel(
+                (
+                    f"Provider: {active_settings.llm_provider}\n"
+                    f"Model: {active_settings.llm_model}\n\n"
+                    f"Error:\n{response.output.message}"
+                ),
+                title="Auth test failed",
+                border_style="red",
+                box=UI_BOX,
+            )
+        )
+        return 1
+
+    console.print(
+        Panel(
+            (
+                "[green]Provider call succeeded.[/green]\n"
+                f"Provider: {active_settings.llm_provider}\n"
+                f"Model: {active_settings.llm_model}\n"
+                f"Response: {response.output.message}\n"
+                f"Latency: {response.metadata.latency_ms} ms"
+            ),
+            title="Auth test passed",
+            border_style="green",
+            box=UI_BOX,
+        )
+    )
+    return 0
+
+
 def cmd_auth_help(args: argparse.Namespace, settings: Settings) -> int:
-    print("Usage: devpilot auth <login|status|switch|logout|providers>")
+    print("Usage: devpilot auth <login|status|switch|logout|providers|test>")
     return 0
 
 

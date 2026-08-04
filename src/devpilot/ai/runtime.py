@@ -75,22 +75,22 @@ class PydanticAIProvider:
     def _openai_model(self):
         if self._api_key:
             try:
-                from pydantic_ai.models.openai import OpenAIModel
+                from pydantic_ai.models.openai import OpenAIChatModel
                 from pydantic_ai.providers.openai import OpenAIProvider
             except ImportError as exc:  # pragma: no cover - optional provider.
                 raise RuntimeError("PydanticAI OpenAI provider is not installed.") from exc
-            return OpenAIModel(self.model_name, provider=OpenAIProvider(api_key=self._api_key))
+            return OpenAIChatModel(self.model_name, provider=OpenAIProvider(api_key=self._api_key))
         return f"openai:{self.model_name}"
 
     def _openrouter_model(self):
         if not self._api_key:
             raise RuntimeError("OpenRouter requires an API key.")
         try:
-            from pydantic_ai.models.openai import OpenAIModel
+            from pydantic_ai.models.openai import OpenAIChatModel
             from pydantic_ai.providers.openai import OpenAIProvider
         except ImportError as exc:  # pragma: no cover - optional provider.
             raise RuntimeError("PydanticAI OpenAI provider is not installed.") from exc
-        return OpenAIModel(
+        return OpenAIChatModel(
             self.model_name,
             provider=OpenAIProvider(
                 api_key=self._api_key,
