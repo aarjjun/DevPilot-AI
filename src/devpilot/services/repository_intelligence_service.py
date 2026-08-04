@@ -358,14 +358,18 @@ class RepositoryIntelligenceService:
 
     def hybrid_search(self, request: RepositorySearchRequest) -> RepositorySearchResult:
         root = Path(request.repository_path).resolve()
-        self.ensure_repository_index(root)
-        collection_name = self.collection_name_for_path(root)
-        vector_contexts = self.retrieve_context(
-            request.query,
-            collection_name=collection_name,
-            top_k=request.top_k,
-            filters=request.filters,
-        )
+        vector_contexts: list[RetrievedRepositoryContext] = []
+        try:
+            self.ensure_repository_index(root)
+            collection_name = self.collection_name_for_path(root)
+            vector_contexts = self.retrieve_context(
+                request.query,
+                collection_name=collection_name,
+                top_k=request.top_k,
+                filters=request.filters,
+            )
+        except Exception:
+            vector_contexts = []
         lexical_contexts = self._lexical_search(root, request.query, request.filters, request.top_k)
         merged = self._merge_contexts(vector_contexts, lexical_contexts, request.top_k)
         return RepositorySearchResult(
@@ -387,17 +391,31 @@ class RepositoryIntelligenceService:
 
     async def answer_question(self, question_input: RepositoryQuestionInput) -> RepositoryAnswer:
         root = Path(question_input.repository_path).resolve()
-        self.ensure_repository_index(root)
-        collection_name = self.collection_name_for_path(root)
-        contexts = self.retrieve_context(
-            question_input.question,
-            collection_name=collection_name,
-            top_k=question_input.top_k,
-            filters=RepositorySearchFilters(
-                language=question_input.language,
-                paths=question_input.paths,
-            ),
+        filters = RepositorySearchFilters(
+            language=question_input.language,
+            paths=question_input.paths,
         )
+        contexts: list[RetrievedRepositoryContext] = []
+        try:
+            self.ensure_repository_index(root)
+            collection_name = self.collection_name_for_path(root)
+            contexts = self.retrieve_context(
+                question_input.question,
+                collection_name=collection_name,
+                top_k=question_input.top_k,
+                filters=filters,
+            )
+        except Exception:
+            contexts = []
+        if not contexts:
+            contexts = self._lexical_search(
+                root,
+                question_input.question,
+                filters,
+                question_input.top_k,
+            )
+        if not contexts:
+            contexts = self._repository_overview_context(root, question_input.top_k)
         if not contexts:
             return RepositoryAnswer(
                 answer="I could not find relevant repository context to answer this question.",
@@ -885,6 +903,48 @@ class RepositoryIntelligenceService:
                     update={"score": (existing.score or 0) + (context.score or 0)}
                 )
         return sorted(merged.values(), key=lambda context: context.score or 0, reverse=True)[:top_k]
+
+    def _repository_overview_context(
+        self,
+        repository_path: Path,
+        top_k: int,
+    ) -> list[RetrievedRepositoryContext]:
+        preferred_names = (
+            "README.md",
+            "readme.md",
+            "package.json",
+            "pyproject.toml",
+            "requirements.txt",
+            "vite.config.js",
+            "vite.config.ts",
+            "next.config.js",
+            "next.config.ts",
+        )
+        contexts: list[RetrievedRepositoryContext] = []
+        for name in preferred_names:
+            path = repository_path / name
+            if not path.exists() or not path.is_file() or self._is_binary_file(path):
+                continue
+            content = self._read_text(path)
+            if not content or not content.strip():
+                continue
+            relative = path.relative_to(repository_path)
+            end_line = min(len(content.splitlines()), 120)
+            contexts.append(
+                RetrievedRepositoryContext(
+                    chunk_id=self._chunk_id(relative, 1, end_line, content),
+                    path=relative,
+                    content=content[: self._chunk_max_chars],
+                    start_line=1,
+                    end_line=end_line,
+                    language=self._detect_language(relative),
+                    chunk_type="overview",
+                    score=0.5,
+                )
+            )
+            if len(contexts) >= top_k:
+                break
+        return contexts
 
     def _vector_filters(self, filters: RepositorySearchFilters | None) -> dict[str, Any] | None:
         if filters is None:

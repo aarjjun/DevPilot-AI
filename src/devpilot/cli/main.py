@@ -590,6 +590,10 @@ def cmd_setup(args: argparse.Namespace, settings: Settings) -> int:
     service_plans = [
         rewrite_python_plan_for_venv(plan, venv_python) for plan in execution_plan.service_plans
     ]
+    prepared_env_files = maybe_prepare_env_files(args, clone_result.destination, service_plans)
+    if prepared_env_files:
+        for env_path in prepared_env_files:
+            console.print(f"[green]Prepared[/green] environment file: {env_path}")
 
     required = strategy_engine.required_executables(clone_result.destination, project_info)
     print_phase(WorkflowStepName.ENVIRONMENT_CHECK, "running", None)
@@ -789,7 +793,7 @@ def cmd_self_test(args: argparse.Namespace, settings: Settings) -> int:
 
     config = store.read_config()
     checks.append(("provider", "ok", f"{config.provider} / {config.model}"))
-    api_key_status = "ok" if store.read_api_key() else "warning"
+    api_key_status = "ok" if store.read_api_key(provider=config.provider) else "warning"
     checks.append(
         (
             "api_key",
@@ -817,7 +821,7 @@ def cmd_auth_login(args: argparse.Namespace, settings: Settings) -> int:
     api_key = Prompt.ask("Enter API key", password=True).strip()
     if not api_key:
         raise SystemExit("API key cannot be empty.")
-    store.save_api_key(api_key)
+    store.save_api_key(api_key, provider=config.provider)
     console.print(
         Panel(
             (
@@ -842,7 +846,10 @@ def cmd_auth_status(args: argparse.Namespace, settings: Settings) -> int:
     table.add_column("Value")
     table.add_row("Provider", config.provider)
     table.add_row("Model", config.model)
-    table.add_row("API key", "configured" if store.read_api_key() else "not configured")
+    table.add_row(
+        "API key",
+        "configured" if store.read_api_key(provider=config.provider) else "not configured",
+    )
     table.add_row("Config", str(store.config_path))
     console.print(table)
     return 0
@@ -853,6 +860,11 @@ def cmd_auth_switch(args: argparse.Namespace, settings: Settings) -> int:
     provider = prompt_for_provider()
     config = store.set_provider(provider)
     console.print(f"[green]Active provider:[/green] {config.provider} ({config.model})")
+    if not store.read_api_key(provider=config.provider):
+        console.print(
+            "[yellow]No API key is saved for this provider. "
+            "Run `devpilot auth login` before using chat.[/yellow]"
+        )
     return 0
 
 
@@ -1220,6 +1232,182 @@ def maybe_isolate_postcss_config(repository_path: Path) -> Path | None:
     target = repository_path / "postcss.config.js"
     target.write_text("export default {};\n", encoding="utf-8")
     return target
+
+
+def maybe_prepare_env_files(
+    args: argparse.Namespace,
+    repository_path: Path,
+    service_plans: list[CommandPlan],
+) -> list[Path]:
+    requirements = discover_env_requirements(repository_path, service_plans)
+    pending = [
+        (directory, variables)
+        for directory, variables in requirements.items()
+        if variables and not (directory / ".env").exists()
+    ]
+    if not pending:
+        return []
+    console.print()
+    table = Table(title="Environment files", box=UI_BOX)
+    table.add_column("Location", overflow="fold")
+    table.add_column("Variables", overflow="fold")
+    for directory, variables in pending:
+        table.add_row(str(directory / ".env"), ", ".join(variables))
+    console.print(table)
+    console.print(
+        "[yellow]DevPilot can create local .env files with safe placeholders. "
+        "Real secrets must be filled in by you.[/yellow]"
+    )
+    if not args.yes and not ask_yes_no("Create missing .env files now?", default=True):
+        console.print(
+            "[yellow]Skipped .env creation. Startup may fail until env vars are set.[/yellow]"
+        )
+        return []
+    written: list[Path] = []
+    for directory, variables in pending:
+        env_path = directory / ".env"
+        env_path.write_text(render_env_file(variables), encoding="utf-8")
+        written.append(env_path)
+    return written
+
+
+def discover_env_requirements(
+    repository_path: Path,
+    service_plans: list[CommandPlan],
+) -> dict[Path, list[str]]:
+    directories = {repository_path}
+    directories.update(plan.cwd for plan in service_plans)
+    requirements: dict[Path, list[str]] = {}
+    for directory in sorted(directories):
+        if not is_inside_repository(repository_path, directory):
+            continue
+        variables = set(template_env_variables(directory))
+        variables.update(inferred_env_variables(directory))
+        if variables:
+            requirements[directory] = sorted(variables)
+    return requirements
+
+
+def template_env_variables(directory: Path) -> set[str]:
+    variables: set[str] = set()
+    for name in (
+        ".env.example",
+        ".env.sample",
+        ".env.template",
+        ".env.local.example",
+        "env.example",
+    ):
+        path = directory / name
+        if not path.exists() or not path.is_file():
+            continue
+        variables.update(parse_env_template(path))
+    return variables
+
+
+def parse_env_template(path: Path) -> set[str]:
+    variables: set[str] = set()
+    for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped.startswith("export "):
+            stripped = stripped.removeprefix("export ").strip()
+        match = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)\s*=", stripped)
+        if match:
+            variables.add(match.group(1))
+    return variables
+
+
+def inferred_env_variables(directory: Path) -> set[str]:
+    variables: set[str] = set()
+    patterns = (
+        re.compile(r"process\.env\.([A-Za-z_][A-Za-z0-9_]*)"),
+        re.compile(r"import\.meta\.env\.([A-Za-z_][A-Za-z0-9_]*)"),
+        re.compile(r"os\.getenv\(\s*['\"]([A-Za-z_][A-Za-z0-9_]*)['\"]"),
+        re.compile(r"getenv\(\s*['\"]([A-Za-z_][A-Za-z0-9_]*)['\"]"),
+    )
+    for path in directory.rglob("*"):
+        if not should_scan_for_env_reference(directory, path):
+            continue
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        for pattern in patterns:
+            variables.update(pattern.findall(text))
+    return {variable for variable in variables if not variable.startswith("NODE_")}
+
+
+def should_scan_for_env_reference(root: Path, path: Path) -> bool:
+    if not path.is_file():
+        return False
+    try:
+        relative = path.relative_to(root)
+    except ValueError:
+        return False
+    ignored = {
+        ".git",
+        ".venv",
+        "node_modules",
+        "dist",
+        "build",
+        ".next",
+        "coverage",
+        "__pycache__",
+        ".cache",
+    }
+    if any(part in ignored for part in relative.parts):
+        return False
+    if path.name == ".env":
+        return False
+    if path.suffix.lower() not in {
+        ".js",
+        ".jsx",
+        ".ts",
+        ".tsx",
+        ".mjs",
+        ".cjs",
+        ".py",
+        ".toml",
+        ".json",
+        ".yaml",
+        ".yml",
+        ".md",
+    }:
+        return False
+    try:
+        return path.stat().st_size <= 200_000
+    except OSError:
+        return False
+
+
+def render_env_file(variables: list[str]) -> str:
+    lines = [
+        "# Created by DevPilot.",
+        "# Fill in real secret values before using production services.",
+        "",
+    ]
+    for variable in variables:
+        lines.append(f"{variable}={placeholder_for_env_var(variable)}")
+    return "\n".join(lines) + "\n"
+
+
+def placeholder_for_env_var(variable: str) -> str:
+    upper = variable.upper()
+    if upper in {"PORT", "VITE_PORT"}:
+        return "3000"
+    if upper.startswith("VITE_") and upper.endswith("_URL"):
+        return "http://localhost:8000"
+    if upper.endswith("_URL") or upper.endswith("_URI"):
+        return "TODO_SET_LOCAL_URL"
+    if any(token in upper for token in ("SECRET", "KEY", "TOKEN", "PASSWORD")):
+        return "TODO_SET_SECRET"
+    return "TODO"
+
+
+def is_inside_repository(repository_path: Path, directory: Path) -> bool:
+    try:
+        directory.resolve().relative_to(repository_path.resolve())
+        return True
+    except ValueError:
+        return False
 
 
 def is_vite_tailwind_project(repository_path: Path) -> bool:

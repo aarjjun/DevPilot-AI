@@ -153,7 +153,7 @@ class PythonStrategy:
         framework_names = {framework.name.lower() for framework in project_info.frameworks}
         if "fastapi" in framework_names and (repository_path / "app" / "main.py").exists():
             return CommandPlan(
-                args=["python", "-m", "uvicorn", "devpilot.main:app"],
+                args=["python", "-m", "uvicorn", "app.main:app", "--reload"],
                 cwd=repository_path,
                 reason="Detected FastAPI app entrypoint.",
                 timeout_seconds=request.run_timeout_seconds,
@@ -567,7 +567,7 @@ def python_service_plan_for_directory(
 ) -> CommandPlan | None:
     if (cwd / "app" / "main.py").exists():
         return CommandPlan(
-            args=["python", "-m", "uvicorn", "devpilot.main:app"],
+            args=["python", "-m", "uvicorn", "app.main:app", "--reload"],
             cwd=cwd,
             reason=f"Detected nested FastAPI project: {cwd.name}.",
             timeout_seconds=request.run_timeout_seconds,

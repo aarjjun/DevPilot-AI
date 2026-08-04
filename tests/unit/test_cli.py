@@ -3,12 +3,15 @@ from pathlib import Path
 
 from devpilot.cli.main import (
     cmd_run,
+    discover_env_requirements,
     main,
     maybe_isolate_postcss_config,
+    maybe_prepare_env_files,
     maybe_quarantine_parent_js_config_poison,
     parent_js_config_poison_paths,
 )
 from devpilot.config.settings import Settings
+from devpilot.schemas.setup_workflow import CommandPlan
 from devpilot.services.service_manager import ServiceManager
 
 
@@ -32,7 +35,7 @@ def test_cli_version_prints_version(capsys) -> None:
     exit_code = main(["version"])
 
     assert exit_code == 0
-    assert "0.1.0" in capsys.readouterr().out
+    assert "0.1.2" in capsys.readouterr().out
 
 
 def test_cli_isolates_vite_tailwind_from_parent_postcss_config(tmp_path: Path) -> None:
@@ -115,3 +118,66 @@ def test_cli_run_starts_existing_repository_services(tmp_path: Path, monkeypatch
 
     assert exit_code == 0
     assert launched == [tmp_path]
+
+
+def test_cli_prepares_env_files_in_service_directories(tmp_path: Path) -> None:
+    frontend = tmp_path / "frontend"
+    backend = tmp_path / "backend"
+    frontend.mkdir()
+    backend.mkdir()
+    (frontend / ".env.example").write_text("VITE_API_URL=\n", encoding="utf-8")
+    (backend / "settings.py").write_text(
+        "import os\n"
+        'DATABASE_URL = os.getenv("DATABASE_URL")\n'
+        'JWT_SECRET = os.getenv("JWT_SECRET")\n',
+        encoding="utf-8",
+    )
+    service_plans = [
+        CommandPlan(
+            args=["npm", "run", "dev"],
+            cwd=frontend,
+            reason="test",
+            timeout_seconds=30,
+            service_role="frontend",
+        ),
+        CommandPlan(
+            args=["python", "-m", "uvicorn", "app.main:app"],
+            cwd=backend,
+            reason="test",
+            timeout_seconds=30,
+            service_role="backend",
+        ),
+    ]
+
+    written = maybe_prepare_env_files(Namespace(yes=True), tmp_path, service_plans)
+
+    assert frontend / ".env" in written
+    assert backend / ".env" in written
+    assert "VITE_API_URL=http://localhost:8000" in (frontend / ".env").read_text(
+        encoding="utf-8"
+    )
+    backend_env = (backend / ".env").read_text(encoding="utf-8")
+    assert "DATABASE_URL=TODO_SET_LOCAL_URL" in backend_env
+    assert "JWT_SECRET=TODO_SET_SECRET" in backend_env
+
+
+def test_cli_does_not_prepare_env_outside_repository(tmp_path: Path) -> None:
+    outside = tmp_path.parent / f"outside-{tmp_path.name}"
+    outside.mkdir()
+    try:
+        (outside / ".env.example").write_text("API_KEY=\n", encoding="utf-8")
+        service_plans = [
+            CommandPlan(
+                args=["npm", "run", "dev"],
+                cwd=outside,
+                reason="test",
+                timeout_seconds=30,
+            )
+        ]
+
+        requirements = discover_env_requirements(tmp_path, service_plans)
+
+        assert outside not in requirements
+    finally:
+        (outside / ".env.example").unlink(missing_ok=True)
+        outside.rmdir()

@@ -22,6 +22,11 @@ class FakeEmbeddingProvider:
         return [[float(len(text)), 1.0] for text in texts]
 
 
+class FailingEmbeddingProvider:
+    def embed_texts(self, texts: list[str]) -> list[list[float]]:
+        raise RuntimeError("embedding provider unavailable")
+
+
 class FakeVectorStore:
     def __init__(self) -> None:
         self.collections: dict[str, list[EmbeddedRepositoryChunk]] = {}
@@ -238,6 +243,37 @@ async def test_answer_question_retrieves_context_and_uses_qa_client(tmp_path: Pa
     assert answer.answer == "Grounded answer using README.md"
     assert answer.citations[0].path == Path("README.md")
     assert qa_client.question == "Where does the API start?"
+
+
+@pytest.mark.asyncio
+async def test_answer_question_falls_back_to_overview_context_without_embeddings(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "README.md").write_text(
+        "LinkedInSpeak helps generate LinkedIn posts.",
+        encoding="utf-8",
+    )
+    (tmp_path / "package.json").write_text(
+        '{"dependencies":{"react":"latest","vite":"latest"}}',
+        encoding="utf-8",
+    )
+    qa_client = FakeQAClient()
+    service = RepositoryIntelligenceService(
+        embedding_provider=FailingEmbeddingProvider(),
+        vector_store=FakeVectorStore(),
+        qa_client=qa_client,
+    )
+
+    answer = await service.answer_question(
+        RepositoryQuestionInput(
+            repository_path=tmp_path,
+            question="What is this repo about and which framework is used?",
+        )
+    )
+
+    assert answer.answer == "Grounded answer using README.md"
+    assert qa_client.contexts
+    assert qa_client.contexts[0].path == Path("README.md")
 
 
 def test_hybrid_search_combines_vector_and_lexical_results(tmp_path: Path) -> None:

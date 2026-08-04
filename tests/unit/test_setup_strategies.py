@@ -151,3 +151,32 @@ def test_execution_plan_detects_split_frontend_backend_services(tmp_path: Path) 
     services = {(service.service_role, service.cwd.name) for service in plan.service_plans}
     assert ("frontend", "frontend") in services
     assert ("backend", "backend") in services
+
+
+def test_fastapi_service_plan_uses_repository_app_entrypoint(tmp_path: Path) -> None:
+    app_dir = tmp_path / "app"
+    app_dir.mkdir()
+    (app_dir / "main.py").write_text("from fastapi import FastAPI\napp = FastAPI()\n")
+    project_info = ProjectInfo(
+        root_path=tmp_path,
+        languages=[DetectedTechnology(name="Python")],
+        frameworks=[DetectedTechnology(name="FastAPI")],
+        package_managers=[],
+        docker=DockerInfo(supported=False),
+        cicd=CicdInfo(),
+        entrypoint_files=[Path("app/main.py")],
+    )
+    request = SetupWorkflowRequest(
+        repository_url="https://github.com/acme/api",
+        workspace_root=tmp_path,
+    )
+
+    plan = SetupStrategyEngine().execution_plan(request, tmp_path, project_info)
+
+    assert plan.service_plans[0].args == [
+        "python",
+        "-m",
+        "uvicorn",
+        "app.main:app",
+        "--reload",
+    ]

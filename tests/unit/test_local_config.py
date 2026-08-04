@@ -14,6 +14,17 @@ def test_local_config_stores_provider_model_and_encrypted_key(tmp_path) -> None:
     assert b"secret-value" not in store.credentials_path.read_bytes()
 
 
+def test_local_config_stores_provider_specific_api_keys(tmp_path) -> None:
+    store = LocalConfigStore(root=tmp_path)
+
+    store.save_api_key("gemini-key", provider="gemini")
+    store.save_api_key("openrouter-key", provider="openrouter")
+
+    assert store.read_api_key(provider="gemini") == "gemini-key"
+    assert store.read_api_key(provider="openrouter") == "openrouter-key"
+    assert store.read_api_key(provider="openai") is None
+
+
 def test_local_config_can_clear_credentials_and_list_providers(tmp_path) -> None:
     store = LocalConfigStore(root=tmp_path)
     store.save_api_key("secret-value")

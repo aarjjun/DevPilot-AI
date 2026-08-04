@@ -126,14 +126,33 @@ class LocalConfigStore:
         self.write_config(config)
         return config
 
-    def save_api_key(self, api_key: str) -> None:
+    def save_api_key(self, api_key: str, *, provider: str | None = None) -> None:
         self.ensure()
-        self.credentials_path.write_bytes(_protect(api_key.encode("utf-8")))
+        selected_provider = provider or self.read_config().provider
+        credentials = self.read_credentials()
+        credentials[selected_provider] = api_key
+        self.credentials_path.write_bytes(_protect(json.dumps(credentials).encode("utf-8")))
 
-    def read_api_key(self) -> str | None:
+    def read_api_key(self, *, provider: str | None = None) -> str | None:
+        selected_provider = provider or self.read_config().provider
+        credentials = self.read_credentials()
+        return credentials.get(selected_provider)
+
+    def read_credentials(self) -> dict[str, str]:
         if not self.credentials_path.exists():
-            return None
-        return _unprotect(self.credentials_path.read_bytes()).decode("utf-8")
+            return {}
+        plaintext = _unprotect(self.credentials_path.read_bytes()).decode("utf-8")
+        try:
+            data = json.loads(plaintext)
+        except json.JSONDecodeError:
+            return {"gemini": plaintext} if plaintext else {}
+        if not isinstance(data, dict):
+            return {}
+        return {
+            str(provider): str(api_key)
+            for provider, api_key in data.items()
+            if isinstance(api_key, str) and api_key
+        }
 
     def clear_api_key(self) -> None:
         self.credentials_path.unlink(missing_ok=True)

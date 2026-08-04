@@ -92,13 +92,15 @@ class Settings(BaseSettings):
         store = LocalConfigStore()
         store.ensure()
         config = store.read_config()
-        self.llm_provider = self.llm_provider or config.provider
-        if self.llm_provider == "gemini" and self.gemini_model != "gemini-2.5-flash":
-            self.llm_model = self.llm_model or self.gemini_model
-        else:
+        explicit_provider = "llm_provider" in self.model_fields_set
+        explicit_model = "llm_model" in self.model_fields_set
+        if not explicit_provider:
             self.llm_provider = config.provider
-            self.llm_model = self.llm_model or config.model
-        api_key = self.llm_api_key or self.gemini_api_key or store.read_api_key()
+        if not explicit_model:
+            self.llm_model = config.model
+        api_key = self.llm_api_key or self.gemini_api_key or store.read_api_key(
+            provider=self.llm_provider
+        )
         self.llm_api_key = api_key
         if self.llm_provider == "gemini":
             self.gemini_model = self.llm_model or self.gemini_model

@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.2 - 2026-08-04
+
+- Fixed provider switching so OpenAI and OpenRouter are loaded from local CLI config.
+- Stored API keys per provider instead of reusing one global key across providers.
+- Added repository chat fallback to lexical and overview context when embeddings are unavailable.
+- Improved broad repository questions by grounding answers in README and manifest files.
+- Added an auth switch warning when the selected provider has no saved API key.
+
+## 0.1.1 - 2026-08-04
+
+- Added deterministic `.env` preparation for root, frontend, and backend service folders.
+- Added safe placeholders for discovered environment variables instead of inventing secrets.
+- Prevented `.env` generation outside the cloned repository workspace.
+- Fixed FastAPI startup detection to run the cloned repository app entrypoint.
+- Added tests for split frontend/backend environment preparation and FastAPI startup commands.
+
 ## 0.1.0 - 2026-08-04
 
 - Converted DevPilot AI into a CLI-first Python package.
