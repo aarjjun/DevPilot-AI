@@ -17,19 +17,19 @@ It clones unfamiliar repositories, detects the stack deterministically, installs
 ## Installation
 
 ```bash
-pip install devpilot-ai
+pip install devpilot-labs
 ```
 
 Recommended full install:
 
 ```bash
-pip install "devpilot-ai[all]"
+pip install "devpilot-labs[all]"
 ```
 
 With `uv`:
 
 ```bash
-uv tool install "devpilot-ai[all]"
+uv tool install "devpilot-labs[all]"
 ```
 
 For local development:
@@ -91,10 +91,10 @@ API keys are never written into repositories.
 
 ## Supported Providers
 
-- Gemini: `pip install "devpilot-ai[gemini]"`
-- OpenAI: `pip install "devpilot-ai[openai]"`
-- OpenRouter: `pip install "devpilot-ai[openrouter]"`
-- Everything: `pip install "devpilot-ai[all]"`
+- Gemini: `pip install "devpilot-labs[gemini]"`
+- OpenAI: `pip install "devpilot-labs[openai]"`
+- OpenRouter: `pip install "devpilot-labs[openrouter]"`
+- Everything: `pip install "devpilot-labs[all]"`
 
 ## Supported Frameworks
 

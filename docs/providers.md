@@ -11,9 +11,9 @@ Supported providers:
 Install provider extras:
 
 ```bash
-pip install "devpilot-ai[gemini]"
-pip install "devpilot-ai[openai]"
-pip install "devpilot-ai[openrouter]"
+pip install "devpilot-labs[gemini]"
+pip install "devpilot-labs[openai]"
+pip install "devpilot-labs[openrouter]"
 ```
 
 Configure credentials:

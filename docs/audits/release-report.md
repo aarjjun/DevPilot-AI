@@ -38,10 +38,10 @@
 - Console entry point: `devpilot = devpilot.cli.main:main`.
 - Core install excludes AI/RAG/dashboard dependencies.
 - Provider extras:
-  - `devpilot-ai[gemini]`
-  - `devpilot-ai[openai]`
-  - `devpilot-ai[openrouter]`
-  - `devpilot-ai[all]`
+  - `devpilot-labs[gemini]`
+  - `devpilot-labs[openai]`
+  - `devpilot-labs[openrouter]`
+  - `devpilot-labs[all]`
 
 ## Dependency Audit
 
@@ -63,8 +63,8 @@
 
 ## Build Results
 
-- `dist/devpilot_ai-0.1.0-py3-none-any.whl`
-- `dist/devpilot_ai-0.1.0.tar.gz`
+- `dist/devpilot_labs-0.1.0-py3-none-any.whl`
+- `dist/devpilot_labs-0.1.0.tar.gz`
 
 ## Remaining Issues
 

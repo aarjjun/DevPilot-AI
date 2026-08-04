@@ -8,7 +8,7 @@ python -m ruff check .
 python -m mypy
 python -m pytest
 python -m build
-python -m pip install --force-reinstall dist/devpilot_ai-*.whl
+python -m pip install --force-reinstall dist/devpilot_labs-*.whl
 devpilot self-test
 ```
 
