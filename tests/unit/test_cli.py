@@ -2,6 +2,7 @@ from argparse import Namespace
 from pathlib import Path
 
 from devpilot.cli.main import (
+    cmd_chat,
     cmd_run,
     discover_env_requirements,
     main,
@@ -11,6 +12,7 @@ from devpilot.cli.main import (
     parent_js_config_poison_paths,
 )
 from devpilot.config.settings import Settings
+from devpilot.schemas.repository_intelligence import RepositoryAnswer
 from devpilot.schemas.setup_workflow import CommandPlan
 from devpilot.services.service_manager import ServiceManager
 
@@ -35,7 +37,7 @@ def test_cli_version_prints_version(capsys) -> None:
     exit_code = main(["version"])
 
     assert exit_code == 0
-    assert "0.1.2" in capsys.readouterr().out
+    assert "0.1.3" in capsys.readouterr().out
 
 
 def test_cli_isolates_vite_tailwind_from_parent_postcss_config(tmp_path: Path) -> None:
@@ -118,6 +120,34 @@ def test_cli_run_starts_existing_repository_services(tmp_path: Path, monkeypatch
 
     assert exit_code == 0
     assert launched == [tmp_path]
+
+
+def test_cli_chat_prints_answer_without_api_key(tmp_path: Path, monkeypatch, capsys) -> None:
+    class FakeRepositoryIntelligenceService:
+        async def answer_question(self, question_input):
+            return RepositoryAnswer(
+                answer="This is a React project.\n\n- Frameworks: React",
+                citations=[],
+                confidence_score=0.8,
+            )
+
+    answers = iter(["what is this repo about and what techstack it used", "exit"])
+    monkeypatch.setattr("builtins.input", lambda prompt: next(answers))
+    monkeypatch.setattr(
+        "devpilot.cli.main.RepositoryIntelligenceService",
+        FakeRepositoryIntelligenceService,
+    )
+
+    exit_code = cmd_chat(
+        Namespace(path=str(tmp_path)),
+        Settings(environment="test", database_url="sqlite:///:memory:", llm_api_key=None),
+    )
+
+    output = capsys.readouterr().out
+    assert exit_code == 0
+    assert "AI provider key is not configured" in output
+    assert "This is a React project" in output
+    assert "Frameworks: React" in output
 
 
 def test_cli_prepares_env_files_in_service_directories(tmp_path: Path) -> None:

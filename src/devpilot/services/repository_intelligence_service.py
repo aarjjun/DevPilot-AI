@@ -391,6 +391,14 @@ class RepositoryIntelligenceService:
 
     async def answer_question(self, question_input: RepositoryQuestionInput) -> RepositoryAnswer:
         root = Path(question_input.repository_path).resolve()
+        deterministic_answer = self._deterministic_summary_answer(
+            root,
+            question_input.question,
+            question_input.top_k,
+        )
+        if deterministic_answer is not None:
+            return deterministic_answer
+
         filters = RepositorySearchFilters(
             language=question_input.language,
             paths=question_input.paths,
@@ -422,7 +430,12 @@ class RepositoryIntelligenceService:
                 citations=[],
                 confidence_score=0,
             )
-        return await self._qa.answer(question=question_input.question, contexts=contexts)
+        answer = await self._qa.answer(question=question_input.question, contexts=contexts)
+        if self._is_unhelpful_ai_answer(answer.answer):
+            fallback = self._deterministic_context_answer(root, question_input.question, contexts)
+            if fallback is not None:
+                return fallback
+        return answer
 
     def explain_architecture(
         self,
@@ -946,6 +959,109 @@ class RepositoryIntelligenceService:
                 break
         return contexts
 
+    def _deterministic_summary_answer(
+        self,
+        repository_path: Path,
+        question: str,
+        top_k: int,
+    ) -> RepositoryAnswer | None:
+        terms = set(self._query_terms(question))
+        summary_terms = {
+            "about",
+            "repo",
+            "repository",
+            "project",
+            "tech",
+            "techstack",
+            "stack",
+            "framework",
+            "frameworks",
+            "used",
+            "uses",
+            "language",
+            "languages",
+        }
+        if not terms & summary_terms:
+            return None
+
+        project_info = self.detect_frameworks(repository_path)
+        dependencies = self.analyze_dependencies(repository_path)
+        contexts = self._repository_overview_context(repository_path, top_k)
+        readme = self._readme_excerpt(repository_path)
+        languages = _names(project_info.languages)
+        frameworks = _names(project_info.frameworks)
+        managers = _names(project_info.package_managers)
+        build_systems = _names(project_info.build_systems)
+        dependency_names = [
+            item.name for item in [*dependencies.dependencies, *dependencies.dev_dependencies]
+        ][:10]
+
+        lines = [
+            f"This repository appears to be {self._repository_purpose(repository_path, readme)}.",
+            "",
+            "Detected tech stack:",
+            f"- Languages: {languages or 'not detected'}",
+            f"- Frameworks: {frameworks or 'not detected'}",
+            f"- Package managers: {managers or 'not detected'}",
+            f"- Build systems: {build_systems or 'not detected'}",
+            f"- Docker: {'yes' if project_info.docker.supported else 'no'}",
+            f"- CI/CD: {_names(project_info.cicd.providers) or 'not detected'}",
+        ]
+        if dependency_names:
+            lines.append(f"- Key dependencies: {', '.join(dependency_names)}")
+        if project_info.entrypoint_files:
+            entrypoints = ", ".join(path.as_posix() for path in project_info.entrypoint_files[:5])
+            lines.append(f"- Likely entrypoints: {entrypoints}")
+        if readme:
+            lines.extend(["", f"README signal: {readme}"])
+
+        return RepositoryAnswer(
+            answer="\n".join(lines),
+            citations=contexts,
+            confidence_score=0.8 if contexts or frameworks or languages else 0.45,
+        )
+
+    def _deterministic_context_answer(
+        self,
+        repository_path: Path,
+        question: str,
+        contexts: list[RetrievedRepositoryContext],
+    ) -> RepositoryAnswer | None:
+        summary = self._deterministic_summary_answer(repository_path, question, len(contexts) or 5)
+        if summary is not None:
+            return summary.model_copy(update={"citations": contexts or summary.citations})
+        return None
+
+    @staticmethod
+    def _is_unhelpful_ai_answer(answer: str) -> bool:
+        normalized = answer.strip().lower()
+        return (
+            not normalized
+            or normalized.startswith("repository answer unavailable")
+            or "could not complete" in normalized
+            or "unavailable from supplied context" in normalized
+        )
+
+    def _readme_excerpt(self, repository_path: Path) -> str:
+        for name in ("README.md", "readme.md", "Readme.md"):
+            path = repository_path / name
+            if not path.exists() or not path.is_file():
+                continue
+            content = self._read_text(path)
+            if content is None:
+                continue
+            for line in content.splitlines():
+                stripped = line.strip().lstrip("#").strip()
+                if stripped:
+                    return stripped[:240]
+        return ""
+
+    @staticmethod
+    def _repository_purpose(repository_path: Path, readme_excerpt: str) -> str:
+        if readme_excerpt:
+            return f"about: {readme_excerpt}"
+        return f"a local project named {repository_path.name}"
+
     def _vector_filters(self, filters: RepositorySearchFilters | None) -> dict[str, Any] | None:
         if filters is None:
             return None
@@ -1028,6 +1144,10 @@ class RepositoryIntelligenceService:
         root = Path(repository_path).resolve()
         digest = hashlib.sha256(str(root).encode("utf-8")).hexdigest()[:16]
         return f"repo_{digest}"
+
+
+def _names(items: list[Any]) -> str:
+    return ", ".join(str(item.name) for item in items)
 
 
 REPOSITORY_QA_SYSTEM_INSTRUCTIONS = """

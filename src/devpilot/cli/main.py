@@ -968,14 +968,22 @@ def cmd_explain(args: argparse.Namespace, settings: Settings) -> int:
 
 def cmd_chat(args: argparse.Namespace, settings: Settings) -> int:
     path = resolve_cli_repository_path(args.path, settings)
-    if not settings.llm_api_key:
-        raise SystemExit("LLM API key is not configured. Run `devpilot auth login` first.")
     print_header("DevPilot chat")
     print(f"Repository: {path}")
     print("Ask questions about this repository. Type `exit` to quit.")
+    if not settings.llm_api_key:
+        console.print(
+            "[yellow]AI provider key is not configured. "
+            "Deterministic repository answers still work; "
+            "run `devpilot auth login` for deeper explanations.[/yellow]"
+        )
     service = RepositoryIntelligenceService()
     while True:
-        question = input("> ").strip()
+        try:
+            question = input("> ").strip()
+        except EOFError:
+            console.print("\n[yellow]Chat input closed.[/yellow]")
+            return 0
         if question.lower() in {"exit", "quit", ":q"}:
             return 0
         if not question:
@@ -989,12 +997,16 @@ def cmd_chat(args: argparse.Namespace, settings: Settings) -> int:
         except Exception as exc:
             render_ai_chat_error(exc)
             continue
-        print()
-        print(answer.answer)
+        answer_text = answer.answer.strip()
+        if not answer_text:
+            render_ai_chat_error(RuntimeError("The active provider returned an empty answer."))
+            continue
+        console.print()
+        console.print(Markdown(answer_text))
         if answer.citations:
             sources = ", ".join(citation.path.as_posix() for citation in answer.citations[:3])
-            print("Sources: " + sources)
-        print()
+            console.print(f"[dim]Sources: {sources}[/dim]")
+        console.print()
 
 
 def cmd_ps(args: argparse.Namespace, settings: Settings) -> int:

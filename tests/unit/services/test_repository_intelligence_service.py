@@ -271,9 +271,46 @@ async def test_answer_question_falls_back_to_overview_context_without_embeddings
         )
     )
 
-    assert answer.answer == "Grounded answer using README.md"
-    assert qa_client.contexts
-    assert qa_client.contexts[0].path == Path("README.md")
+    assert "Detected tech stack" in answer.answer
+    assert "React" in answer.answer
+    assert answer.citations[0].path == Path("README.md")
+    assert qa_client.question is None
+
+
+@pytest.mark.asyncio
+async def test_answer_question_uses_deterministic_summary_for_stack_questions(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "README.md").write_text(
+        "# LinkedInSpeak\nGenerate stronger LinkedIn posts from short ideas.",
+        encoding="utf-8",
+    )
+    (tmp_path / "package.json").write_text(
+        '{"dependencies":{"@vitejs/plugin-react":"latest","react":"latest","vite":"latest"},'
+        '"devDependencies":{"typescript":"latest"}}',
+        encoding="utf-8",
+    )
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "main.jsx").write_text("import React from 'react';", encoding="utf-8")
+    qa_client = FakeQAClient()
+    service = RepositoryIntelligenceService(
+        embedding_provider=FailingEmbeddingProvider(),
+        vector_store=FakeVectorStore(),
+        qa_client=qa_client,
+    )
+
+    answer = await service.answer_question(
+        RepositoryQuestionInput(
+            repository_path=tmp_path,
+            question="what is this repo about and what techstack it used",
+        )
+    )
+
+    assert "Detected tech stack" in answer.answer
+    assert "React" in answer.answer
+    assert "JavaScript" in answer.answer or "TypeScript" in answer.answer
+    assert answer.citations[0].path == Path("README.md")
+    assert qa_client.question is None
 
 
 def test_hybrid_search_combines_vector_and_lexical_results(tmp_path: Path) -> None:

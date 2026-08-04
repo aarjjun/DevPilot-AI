@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.3 - 2026-08-04
+
+- Fixed `devpilot chat` so broad repository summary and tech-stack questions return a deterministic answer instead of silently exiting.
+- Allowed deterministic repository chat answers to work even when no LLM API key is configured.
+- Added CLI guards for closed chat input and empty provider responses.
+- Added regression tests for repository chat output and deterministic stack summaries.
+
 ## 0.1.2 - 2026-08-04
 
 - Fixed provider switching so OpenAI and OpenRouter are loaded from local CLI config.
