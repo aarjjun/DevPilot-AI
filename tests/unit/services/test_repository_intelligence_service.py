@@ -225,7 +225,7 @@ def test_index_repository_skips_embedding_when_fingerprint_is_unchanged(tmp_path
 
 @pytest.mark.asyncio
 async def test_answer_question_retrieves_context_and_uses_qa_client(tmp_path: Path) -> None:
-    (tmp_path / "README.md").write_text("The API starts in app/main.py.", encoding="utf-8")
+    (tmp_path / "README.md").write_text("The main app starts in app/main.py.", encoding="utf-8")
     embedding_provider = FakeEmbeddingProvider()
     vector_store = FakeVectorStore()
     qa_client = FakeQAClient()
@@ -237,12 +237,32 @@ async def test_answer_question_retrieves_context_and_uses_qa_client(tmp_path: Pa
     service.index_repository(tmp_path)
 
     answer = await service.answer_question(
-        RepositoryQuestionInput(repository_path=tmp_path, question="Where does the API start?")
+        RepositoryQuestionInput(repository_path=tmp_path, question="Where does the main app start?")
     )
 
     assert answer.answer == "Grounded answer using README.md"
     assert answer.citations[0].path == Path("README.md")
-    assert qa_client.question == "Where does the API start?"
+    assert qa_client.question == "Where does the main app start?"
+
+
+@pytest.mark.asyncio
+async def test_answer_question_uses_safe_lexical_context_before_embeddings(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "README.md").write_text("The main app starts in app/main.py.", encoding="utf-8")
+    qa_client = FakeQAClient()
+    service = RepositoryIntelligenceService(
+        embedding_provider=FailingEmbeddingProvider(),
+        vector_store=FakeVectorStore(),
+        qa_client=qa_client,
+    )
+
+    answer = await service.answer_question(
+        RepositoryQuestionInput(repository_path=tmp_path, question="Where does the main app start?")
+    )
+
+    assert answer.answer == "Grounded answer using README.md"
+    assert qa_client.contexts[0].path == Path("README.md")
 
 
 @pytest.mark.asyncio

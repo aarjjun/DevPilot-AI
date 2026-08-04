@@ -129,12 +129,13 @@ class LLMRuntime:
     ) -> AgentResponse[OutputT]:
         start = perf_counter()
         try:
-            result = self._provider.create_agent(
+            agent = self._provider.create_agent(
                 output_type=output_type,
                 instructions=instructions,
                 retries=self._retries,
                 tools=tools or [],
-            ).run_sync(
+            )
+            result = await agent.run(
                 prompt,
                 message_history=message_history,
                 conversation_id=conversation_id,

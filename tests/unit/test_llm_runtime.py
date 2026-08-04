@@ -25,7 +25,7 @@ class FakeResult:
 
 
 class FakeAgent:
-    def run_sync(self, *args, **kwargs):
+    async def run(self, *args, **kwargs):
         return FakeResult()
 
 

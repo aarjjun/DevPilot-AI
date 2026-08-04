@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.6 - 2026-08-04
+
+- Fixed the shared LLM runtime to call PydanticAI asynchronously so provider requests actually reach Gemini, OpenAI, and OpenRouter.
+- Changed repository chat to use safe lexical retrieval before provider calls, avoiding native indexing crashes in interactive chat.
+- Fixed auth/API-flow question routing so specific questions no longer get generic stack summaries.
+- Improved chat error rendering for quota/rate-limit failures from the active provider.
+
 ## 0.1.5 - 2026-08-04
 
 - Fixed OpenAI and OpenRouter provider calls for the installed PydanticAI API by using `OpenAIChatModel`.

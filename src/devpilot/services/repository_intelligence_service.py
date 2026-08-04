@@ -399,6 +399,14 @@ class RepositoryIntelligenceService:
         if env_answer is not None:
             return env_answer
 
+        flow_answer = self._deterministic_flow_answer(
+            root,
+            question_input.question,
+            question_input.top_k,
+        )
+        if flow_answer is not None:
+            return flow_answer
+
         deterministic_answer = self._deterministic_summary_answer(
             root,
             question_input.question,
@@ -411,25 +419,12 @@ class RepositoryIntelligenceService:
             language=question_input.language,
             paths=question_input.paths,
         )
-        contexts: list[RetrievedRepositoryContext] = []
-        try:
-            self.ensure_repository_index(root)
-            collection_name = self.collection_name_for_path(root)
-            contexts = self.retrieve_context(
-                question_input.question,
-                collection_name=collection_name,
-                top_k=question_input.top_k,
-                filters=filters,
-            )
-        except Exception:
-            contexts = []
-        if not contexts:
-            contexts = self._lexical_search(
-                root,
-                question_input.question,
-                filters,
-                question_input.top_k,
-            )
+        contexts = self._lexical_search(
+            root,
+            question_input.question,
+            filters,
+            question_input.top_k,
+        )
         if not contexts:
             contexts = self._repository_overview_context(root, question_input.top_k)
         if not contexts:
@@ -710,6 +705,40 @@ class RepositoryIntelligenceService:
         return chunks
 
     def _lexical_search(
+        self,
+        repository_path: Path,
+        query: str,
+        filters: RepositorySearchFilters,
+        top_k: int,
+    ) -> list[RetrievedRepositoryContext]:
+        files, _ = self.parse_repository(repository_path)
+        terms = self._query_terms(query)
+        scored: list[tuple[float, RepositoryChunk]] = []
+        for file in files:
+            language = self._detect_language(file.relative_path)
+            for chunk in self._line_chunks(file, language):
+                if not self._matches_filters(chunk, filters):
+                    continue
+                score = self._lexical_score(chunk, terms)
+                if score > 0:
+                    scored.append((score, chunk))
+        scored.sort(key=lambda item: item[0], reverse=True)
+        return [
+            RetrievedRepositoryContext(
+                chunk_id=chunk.id,
+                path=chunk.path,
+                content=chunk.content,
+                start_line=chunk.start_line,
+                end_line=chunk.end_line,
+                language=chunk.language,
+                chunk_type=chunk.chunk_type,
+                symbol_name=chunk.symbol_name,
+                score=score,
+            )
+            for score, chunk in scored[:top_k]
+        ]
+
+    def _native_lexical_search(
         self,
         repository_path: Path,
         query: str,
@@ -1103,6 +1132,114 @@ class RepositoryIntelligenceService:
             )
         return contexts
 
+    def _deterministic_flow_answer(
+        self,
+        repository_path: Path,
+        question: str,
+        top_k: int,
+    ) -> RepositoryAnswer | None:
+        terms = set(self._query_terms(question))
+        if terms & self.AUTH_TERMS:
+            flow = self._safe_explain_flow(
+                repository_path,
+                "authentication",
+                self.AUTH_TERMS,
+                top_k,
+            )
+            return RepositoryAnswer(
+                answer=flow.explanation,
+                citations=flow.citations,
+                confidence_score=flow.confidence_score,
+            )
+        api_phrase = {"api", "endpoint", "route", "request", "response", "backend", "server"}
+        if terms & api_phrase:
+            flow = self._safe_explain_flow(repository_path, "api", self.API_TERMS, top_k)
+            return RepositoryAnswer(
+                answer=flow.explanation,
+                citations=flow.citations,
+                confidence_score=flow.confidence_score,
+            )
+        return None
+
+    def _safe_explain_flow(
+        self,
+        repository_path: Path,
+        flow_type: str,
+        terms: set[str],
+        top_k: int,
+    ) -> RepositoryFlowExplanation:
+        root = Path(repository_path).resolve()
+        contexts = self._lexical_search(
+            root,
+            " ".join(sorted(terms)),
+            RepositorySearchFilters(),
+            max(top_k, 8),
+        )
+        relevant = [
+            context
+            for context in contexts
+            if terms & set(self._query_terms(f"{context.path.as_posix()} {context.content}"))
+        ]
+        if not relevant:
+            return RepositoryFlowExplanation(
+                repository_path=root,
+                flow_type=flow_type,
+                explanation=f"No {flow_type} flow was found in repository files.",
+                citations=[],
+                confidence_score=0.2,
+            )
+        cited = relevant[:top_k]
+        if flow_type == "authentication":
+            explanation = self._authentication_flow_summary(cited)
+        else:
+            explanation = self._api_flow_summary(cited)
+        return RepositoryFlowExplanation(
+            repository_path=root,
+            flow_type=flow_type,
+            explanation=explanation,
+            citations=cited,
+            confidence_score=0.78,
+        )
+
+    @staticmethod
+    def _authentication_flow_summary(contexts: list[RetrievedRepositoryContext]) -> str:
+        files = [context.path.as_posix() for context in contexts]
+        joined = "\n".join(f"{context.path.as_posix()}\n{context.content}" for context in contexts)
+        signals = []
+        lowered = joined.lower()
+        if "bcrypt" in lowered:
+            signals.append("password hashing/checking with bcrypt")
+        if "jwt" in lowered or "jsonwebtoken" in lowered:
+            signals.append("JWT token creation or validation")
+        if "mongoose" in lowered or "mongodb" in lowered:
+            signals.append("MongoDB/Mongoose user storage")
+        if "cookie" in lowered:
+            signals.append("cookie-based session/token storage")
+        if "login" in lowered:
+            signals.append("login route handling")
+        if "logout" in lowered:
+            signals.append("logout route handling")
+        if "register" in lowered:
+            signals.append("registration route handling")
+        signal_text = ", ".join(signals) if signals else "auth-related route and token logic"
+        return (
+            "Authentication appears to be implemented in the cited repository files.\n\n"
+            f"- Main files: {', '.join(files[:8])}\n"
+            f"- Detected signals: {signal_text}\n"
+            "- Read the cited files in order to follow request handling, credential checks, "
+            "token/session creation, and logout behavior."
+        )
+
+    @staticmethod
+    def _api_flow_summary(contexts: list[RetrievedRepositoryContext]) -> str:
+        files = ", ".join(context.path.as_posix() for context in contexts[:8])
+        return (
+            "API behavior appears to be implemented in the cited route/handler files.\n\n"
+            f"- Main files: {files}\n"
+            "- Follow the cited route handlers to see request parsing, service/database calls, "
+            "and response creation."
+        )
+
     def _deterministic_summary_answer(
         self,
         repository_path: Path,
@@ -1110,22 +1247,20 @@ class RepositoryIntelligenceService:
         top_k: int,
     ) -> RepositoryAnswer | None:
         terms = set(self._query_terms(question))
-        summary_terms = {
-            "about",
-            "repo",
-            "repository",
-            "project",
+        stack_terms = {
             "tech",
             "techstack",
             "stack",
             "framework",
             "frameworks",
-            "used",
             "uses",
             "language",
             "languages",
         }
-        if not terms & summary_terms:
+        about_terms = {"about", "overview", "summary", "purpose"}
+        asks_stack = bool(terms & stack_terms)
+        asks_about = bool(terms & about_terms)
+        if not (asks_stack or asks_about):
             return None
 
         project_info = self.detect_frameworks(repository_path)

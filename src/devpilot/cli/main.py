@@ -281,7 +281,7 @@ def render_ai_chat_error(exc: Exception) -> None:
         body = """
 **Repository chat is connected, but the active AI provider rejected the request.**
 
-Gemini returned a quota/rate-limit error.
+The active provider returned a quota/rate-limit error.
 
 Try:
 
@@ -1085,6 +1085,9 @@ def cmd_chat(args: argparse.Namespace, settings: Settings) -> int:
         answer_text = answer.answer.strip()
         if not answer_text:
             render_ai_chat_error(RuntimeError("The active provider returned an empty answer."))
+            continue
+        if answer_text.lower().startswith("repository answer unavailable"):
+            render_ai_chat_error(RuntimeError(answer_text))
             continue
         console.print()
         console.print(Markdown(answer_text))
