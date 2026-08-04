@@ -391,6 +391,14 @@ class RepositoryIntelligenceService:
 
     async def answer_question(self, question_input: RepositoryQuestionInput) -> RepositoryAnswer:
         root = Path(question_input.repository_path).resolve()
+        env_answer = self._environment_requirement_answer(
+            root,
+            question_input.question,
+            question_input.top_k,
+        )
+        if env_answer is not None:
+            return env_answer
+
         deterministic_answer = self._deterministic_summary_answer(
             root,
             question_input.question,
@@ -934,10 +942,15 @@ class RepositoryIntelligenceService:
             "next.config.ts",
         )
         contexts: list[RetrievedRepositoryContext] = []
+        seen_paths: set[Path] = set()
         for name in preferred_names:
             path = repository_path / name
             if not path.exists() or not path.is_file() or self._is_binary_file(path):
                 continue
+            resolved = path.resolve()
+            if resolved in seen_paths:
+                continue
+            seen_paths.add(resolved)
             content = self._read_text(path)
             if not content or not content.strip():
                 continue
@@ -957,6 +970,137 @@ class RepositoryIntelligenceService:
             )
             if len(contexts) >= top_k:
                 break
+        return contexts
+
+    def _environment_requirement_answer(
+        self,
+        repository_path: Path,
+        question: str,
+        top_k: int,
+    ) -> RepositoryAnswer | None:
+        terms = set(self._query_terms(question))
+        if not ({"env", "environment", "variable", "variables", "required", "needed"} & terms):
+            return None
+
+        env_files = self._find_env_files(repository_path)
+        references = self._find_environment_references(repository_path)
+        contexts = self._environment_contexts(repository_path, env_files, references, top_k)
+        required_names = sorted({name for _, name, _ in references})
+
+        if env_files or required_names:
+            lines = ["Yes, this repository appears to need environment configuration."]
+            if env_files:
+                env_list = ", ".join(path.as_posix() for path in env_files[:8])
+                lines.append(f"- Env/template files found: {env_list}")
+            if required_names:
+                shown = ", ".join(required_names[:20])
+                suffix = (
+                    ""
+                    if len(required_names) <= 20
+                    else f" and {len(required_names) - 20} more"
+                )
+                lines.append(f"- Environment variables referenced in code: {shown}{suffix}")
+            lines.append(
+                "- Create the `.env` file in the folder where the relevant service runs, "
+                "using any `.env.example` or README guidance as the source of truth."
+            )
+            confidence = 0.85 if env_files and required_names else 0.7
+        else:
+            lines = [
+                "I did not find evidence that this repository requires a `.env` file.",
+                "- No `.env.example` style file was found.",
+                "- No common environment-variable references were found in indexed source files.",
+            ]
+            confidence = 0.55
+
+        return RepositoryAnswer(
+            answer="\n".join(lines),
+            citations=contexts,
+            confidence_score=confidence,
+        )
+
+    def _find_env_files(self, repository_path: Path) -> list[Path]:
+        names = {
+            ".env",
+            ".env.example",
+            ".env.sample",
+            ".env.local.example",
+            ".env.template",
+            "env.example",
+        }
+        env_files: list[Path] = []
+        for path in repository_path.rglob("*"):
+            if not path.is_file():
+                continue
+            relative = path.relative_to(repository_path)
+            if self._is_ignored(relative):
+                continue
+            if path.name.lower() in names:
+                env_files.append(relative)
+        return sorted(env_files, key=lambda item: item.as_posix())
+
+    def _find_environment_references(self, repository_path: Path) -> list[tuple[Path, str, str]]:
+        patterns = [
+            re.compile(r"process\.env\.([A-Z0-9_]+)"),
+            re.compile(r"process\.env\[['\"]([A-Z0-9_]+)['\"]\]"),
+            re.compile(r"import\.meta\.env\.([A-Z0-9_]+)"),
+            re.compile(r"os\.getenv\(['\"]([A-Z0-9_]+)['\"]"),
+            re.compile(r"getenv\(['\"]([A-Z0-9_]+)['\"]"),
+        ]
+        references: list[tuple[Path, str, str]] = []
+        parsed_files, _ = self.parse_repository(repository_path)
+        for file in parsed_files:
+            if file.relative_path.name.startswith(".env"):
+                continue
+            for line in file.content.splitlines():
+                for pattern in patterns:
+                    for match in pattern.findall(line):
+                        references.append((file.relative_path, str(match), line.strip()[:240]))
+        return references
+
+    def _environment_contexts(
+        self,
+        repository_path: Path,
+        env_files: list[Path],
+        references: list[tuple[Path, str, str]],
+        top_k: int,
+    ) -> list[RetrievedRepositoryContext]:
+        contexts: list[RetrievedRepositoryContext] = []
+        for relative in env_files[:top_k]:
+            path = repository_path / relative
+            content = self._read_text(path) or ""
+            contexts.append(
+                RetrievedRepositoryContext(
+                    chunk_id=self._chunk_id(
+                        relative,
+                        1,
+                        max(1, len(content.splitlines())),
+                        content,
+                    ),
+                    path=relative,
+                    content=content[: self._chunk_max_chars],
+                    start_line=1,
+                    end_line=max(1, len(content.splitlines())),
+                    language=self._detect_language(relative),
+                    chunk_type="environment",
+                    score=0.9,
+                )
+            )
+        remaining = max(0, top_k - len(contexts))
+        for relative, name, line in references[:remaining]:
+            contexts.append(
+                RetrievedRepositoryContext(
+                    chunk_id=self._chunk_id(relative, 1, 1, f"{name}:{line}"),
+                    path=relative,
+                    content=line,
+                    start_line=1,
+                    end_line=1,
+                    language=self._detect_language(relative),
+                    chunk_type="environment_reference",
+                    symbol_name=name,
+                    score=0.75,
+                )
+            )
         return contexts
 
     def _deterministic_summary_answer(

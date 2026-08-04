@@ -25,6 +25,22 @@ def test_local_config_stores_provider_specific_api_keys(tmp_path) -> None:
     assert store.read_api_key(provider="openai") is None
 
 
+def test_local_config_remembers_model_per_provider(tmp_path) -> None:
+    store = LocalConfigStore(root=tmp_path)
+
+    store.set_provider("gemini")
+    store.set_model("gemini-custom")
+    store.set_provider("openrouter")
+    store.set_model("openai/gpt-custom")
+    gemini_config = store.set_provider("gemini")
+
+    assert gemini_config.model == "gemini-custom"
+    assert store.read_config().provider_models == {
+        "gemini": "gemini-custom",
+        "openrouter": "openai/gpt-custom",
+    }
+
+
 def test_local_config_can_clear_credentials_and_list_providers(tmp_path) -> None:
     store = LocalConfigStore(root=tmp_path)
     store.save_api_key("secret-value")

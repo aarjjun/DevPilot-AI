@@ -13,11 +13,30 @@ SUPPORTED_PROVIDERS = {
     "openrouter": "openai/gpt-4.1-mini",
 }
 
+RECOMMENDED_MODELS = {
+    "gemini": [
+        "gemini-2.5-flash",
+        "gemini-2.5-pro",
+        "gemini-1.5-flash",
+    ],
+    "openai": [
+        "gpt-4.1-mini",
+        "gpt-4.1",
+        "gpt-4o-mini",
+    ],
+    "openrouter": [
+        "openai/gpt-4.1-mini",
+        "google/gemini-2.5-flash",
+        "anthropic/claude-3.5-sonnet",
+    ],
+}
+
 
 @dataclass(frozen=True)
 class DevPilotConfig:
     provider: str = "gemini"
     model: str = "gemini-2.5-flash"
+    provider_models: dict[str, str] | None = None
     splash_enabled: bool = True
     first_run_complete: bool = False
 
@@ -53,10 +72,27 @@ class LocalConfigStore:
         except (OSError, json.JSONDecodeError):
             return DevPilotConfig()
         provider = str(data.get("provider") or "gemini")
-        model = str(data.get("model") or SUPPORTED_PROVIDERS.get(provider, "gemini-2.5-flash"))
+        raw_provider_models = data.get("provider_models", {})
+        provider_models = (
+            {
+                str(item_provider): str(item_model)
+                for item_provider, item_model in raw_provider_models.items()
+                if item_provider in SUPPORTED_PROVIDERS and isinstance(item_model, str)
+            }
+            if isinstance(raw_provider_models, dict)
+            else {}
+        )
+        legacy_model = str(data.get("model") or "")
+        if legacy_model and provider not in provider_models:
+            provider_models[provider] = legacy_model
+        model = provider_models.get(provider) or SUPPORTED_PROVIDERS.get(
+            provider,
+            "gemini-2.5-flash",
+        )
         return DevPilotConfig(
             provider=provider,
             model=model,
+            provider_models=provider_models,
             splash_enabled=bool(data.get("splash_enabled", True)),
             first_run_complete=bool(data.get("first_run_complete", False)),
         )
@@ -69,6 +105,7 @@ class LocalConfigStore:
                 {
                     "provider": config.provider,
                     "model": config.model,
+                    "provider_models": config.provider_models or {config.provider: config.model},
                     "splash_enabled": config.splash_enabled,
                     "first_run_complete": config.first_run_complete,
                 },
@@ -84,9 +121,13 @@ class LocalConfigStore:
         if provider not in SUPPORTED_PROVIDERS:
             raise ValueError(f"Unsupported provider: {provider}")
         current = self.read_config()
+        provider_models = dict(current.provider_models or {})
+        model = provider_models.get(provider) or SUPPORTED_PROVIDERS[provider]
+        provider_models[provider] = model
         config = DevPilotConfig(
             provider=provider,
-            model=SUPPORTED_PROVIDERS[provider],
+            model=model,
+            provider_models=provider_models,
             splash_enabled=current.splash_enabled,
             first_run_complete=current.first_run_complete,
         )
@@ -95,9 +136,12 @@ class LocalConfigStore:
 
     def set_model(self, model: str) -> DevPilotConfig:
         current = self.read_config()
+        provider_models = dict(current.provider_models or {})
+        provider_models[current.provider] = model
         config = DevPilotConfig(
             provider=current.provider,
             model=model,
+            provider_models=provider_models,
             splash_enabled=current.splash_enabled,
             first_run_complete=current.first_run_complete,
         )
@@ -109,6 +153,7 @@ class LocalConfigStore:
         config = DevPilotConfig(
             provider=current.provider,
             model=current.model,
+            provider_models=current.provider_models,
             splash_enabled=enabled,
             first_run_complete=current.first_run_complete,
         )
@@ -120,6 +165,7 @@ class LocalConfigStore:
         config = DevPilotConfig(
             provider=current.provider,
             model=current.model,
+            provider_models=current.provider_models,
             splash_enabled=current.splash_enabled,
             first_run_complete=True,
         )

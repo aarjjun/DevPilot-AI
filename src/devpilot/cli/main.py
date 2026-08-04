@@ -24,7 +24,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from devpilot.agents.repository_agent import RepositoryAgent
 from devpilot.agents.setup_agents import CloneAgent, RepositoryAnalysisAgent, required_executables
-from devpilot.config.local_config import SUPPORTED_PROVIDERS, LocalConfigStore
+from devpilot.config.local_config import RECOMMENDED_MODELS, SUPPORTED_PROVIDERS, LocalConfigStore
 from devpilot.config.settings import Settings, get_settings
 from devpilot.db import Base
 from devpilot.db.session import create_database_engine, create_session_factory
@@ -822,6 +822,7 @@ def cmd_auth_login(args: argparse.Namespace, settings: Settings) -> int:
     if not api_key:
         raise SystemExit("API key cannot be empty.")
     store.save_api_key(api_key, provider=config.provider)
+    config = store.set_model(prompt_for_model(config.provider, current=config.model))
     console.print(
         Panel(
             (
@@ -859,6 +860,8 @@ def cmd_auth_switch(args: argparse.Namespace, settings: Settings) -> int:
     store = LocalConfigStore()
     provider = prompt_for_provider()
     config = store.set_provider(provider)
+    if Confirm.ask("Select model for this provider?", default=False):
+        config = store.set_model(prompt_for_model(config.provider, current=config.model))
     console.print(f"[green]Active provider:[/green] {config.provider} ({config.model})")
     if not store.read_api_key(provider=config.provider):
         console.print(
@@ -880,8 +883,9 @@ def cmd_auth_providers(args: argparse.Namespace, settings: Settings) -> int:
     table.add_column("#", justify="right")
     table.add_column("Provider", style="bold")
     table.add_column("Default model")
+    table.add_column("Recommended models")
     for index, (provider, model) in enumerate(SUPPORTED_PROVIDERS.items(), start=1):
-        table.add_row(str(index), provider, model)
+        table.add_row(str(index), provider, model, ", ".join(RECOMMENDED_MODELS[provider]))
     console.print(table)
     return 0
 
@@ -2089,6 +2093,28 @@ def prompt_for_provider() -> str:
     if value in SUPPORTED_PROVIDERS:
         return value
     raise SystemExit(f"Unsupported provider: {value}")
+
+
+def prompt_for_model(provider: str, *, current: str | None = None) -> str:
+    models = RECOMMENDED_MODELS.get(provider, [SUPPORTED_PROVIDERS[provider]])
+    console.print("[bold]Select model[/bold]")
+    for index, model in enumerate(models, start=1):
+        marker = " [dim](current)[/dim]" if model == current else ""
+        console.print(f"{index}. {model}{marker}")
+    console.print(f"{len(models) + 1}. Enter a custom model id")
+    value = Prompt.ask("Model", default=current or models[0]).strip()
+    if value.isdigit():
+        index = int(value)
+        if 1 <= index <= len(models):
+            return models[index - 1]
+        if index == len(models) + 1:
+            custom = Prompt.ask("Custom model id").strip()
+            if custom:
+                return custom
+            raise SystemExit("Model id cannot be empty.")
+    if value:
+        return value
+    raise SystemExit("Model id cannot be empty.")
 
 
 if __name__ == "__main__":

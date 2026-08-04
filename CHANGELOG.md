@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.4 - 2026-08-04
+
+- Fixed repository chat routing so `.env` questions inspect environment files and source references instead of returning a generic stack summary.
+- Added deterministic `.env` requirement detection from `.env.example` files and `process.env`/`import.meta.env`/Python environment lookups.
+- Added provider-specific model memory and model selection during `devpilot auth login`.
+- Expanded `devpilot auth providers` to show recommended models while still allowing custom model ids.
+- Removed duplicate README citations on case-insensitive filesystems.
+
 ## 0.1.3 - 2026-08-04
 
 - Fixed `devpilot chat` so broad repository summary and tech-stack questions return a deterministic answer instead of silently exiting.

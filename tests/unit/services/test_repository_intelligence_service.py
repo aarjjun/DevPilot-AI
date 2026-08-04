@@ -313,6 +313,42 @@ async def test_answer_question_uses_deterministic_summary_for_stack_questions(
     assert qa_client.question is None
 
 
+@pytest.mark.asyncio
+async def test_answer_question_detects_environment_requirements(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / ".env.example").write_text("DATABASE_URL=\nJWT_SECRET=\n", encoding="utf-8")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "auth.ts").write_text(
+        "const secret = process.env.JWT_SECRET;\n"
+        "const database = process.env['DATABASE_URL'];\n",
+        encoding="utf-8",
+    )
+    qa_client = FakeQAClient()
+    service = RepositoryIntelligenceService(
+        embedding_provider=FailingEmbeddingProvider(),
+        vector_store=FakeVectorStore(),
+        qa_client=qa_client,
+    )
+
+    answer = await service.answer_question(
+        RepositoryQuestionInput(
+            repository_path=tmp_path,
+            question="is .env required for this project",
+        )
+    )
+
+    assert "Yes" in answer.answer
+    assert ".env.example" in answer.answer
+    assert "DATABASE_URL" in answer.answer
+    assert "JWT_SECRET" in answer.answer
+    assert {context.path for context in answer.citations} >= {
+        Path(".env.example"),
+        Path("src/auth.ts"),
+    }
+    assert qa_client.question is None
+
+
 def test_hybrid_search_combines_vector_and_lexical_results(tmp_path: Path) -> None:
     (tmp_path / "api.py").write_text(
         "from fastapi import FastAPI\n"

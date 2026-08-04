@@ -37,7 +37,7 @@ def test_cli_version_prints_version(capsys) -> None:
     exit_code = main(["version"])
 
     assert exit_code == 0
-    assert "0.1.3" in capsys.readouterr().out
+    assert "0.1.4" in capsys.readouterr().out
 
 
 def test_cli_isolates_vite_tailwind_from_parent_postcss_config(tmp_path: Path) -> None:
